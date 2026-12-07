@@ -5,6 +5,7 @@ from pathlib import Path
 
 from xactflow import Importer, Library
 
+from .address_map import apply_parameters, build_address_spaces
 from .bus_interfaces import build_bus_interfaces, validate_bus_interfaces
 from .component_builder import build_component
 from .qualifiers import find_qualifiers
@@ -21,7 +22,18 @@ from .sv_parser import (
 )
 
 # Accepted top-level keys of the metadata file.
-_METADATA_KEYS = ("vendor", "library", "version", "busInterfaces", "registerFile", "clocks", "resets")
+_METADATA_KEYS = (
+    "vendor",
+    "library",
+    "version",
+    "busInterfaces",
+    "registerFile",
+    "clocks",
+    "resets",
+    "addressSpaces",
+    "parameters",
+    "parameterValues",
+)
 
 # Options that can be given instead of a metadata file, and the metadata key each one stands
 # for. "vlnv_" keeps "vlnv_library" apart from import_()'s own `library` argument.
@@ -105,7 +117,9 @@ class SVImporter(Importer):
     map, resolved relative to the metadata file unless it is itself absolute, see
     register_map.py. "clocks" and "resets" are optional and list the clock/reset ports, given
     their isClock/isReset qualifier; without them, they are detected from the port names, see
-    qualifiers.py.
+    qualifiers.py. "addressSpaces", "parameters" and "parameterValues" are optional and describe
+    the component's address map: its address spaces, new parameters, and new defaults of the
+    module's parameters, see address_map.py.
 
     Options: "metadata" (path to the metadata file), or instead "vlnv_vendor",
     "vlnv_library", "vlnv_version" and "registerFile" (resolved relative to the CWD), which
@@ -144,11 +158,14 @@ class SVImporter(Importer):
         header = module_node.get("header", {})
         module_name = extract_module_name(header)
         params = extract_parameters(header, module_node.get("members", []))
+        all_local_params = extract_local_parameters(header, module_node.get("members", []))
+        params, extra_params = apply_parameters(
+            metadata.get("parameters"), metadata.get("parameterValues"), params, all_local_params, where
+        )
+        address_spaces = build_address_spaces(metadata.get("addressSpaces"), where)
         port_types = resolve_port_types(source_path, module_name, defines, include_dirs, package_files)
         ports = extract_ports(header, port_types)
-        local_params = used_local_parameters(
-            extract_local_parameters(header, module_node.get("members", [])), params, ports
-        )
+        local_params = used_local_parameters(all_local_params, params + extra_params, ports)
 
         register_file = metadata.get("registerFile")
         if register_file is not None and not (isinstance(register_file, str) and register_file):
@@ -161,7 +178,9 @@ class SVImporter(Importer):
         memory_map_names = [memory_map.name for memory_map in memory_maps]
 
         bus_interfaces_meta = metadata.get("busInterfaces") or {}
-        validate_bus_interfaces(bus_interfaces_meta, ports, memory_map_names)
+        validate_bus_interfaces(
+            bus_interfaces_meta, ports, memory_map_names, [space.name for space in address_spaces]
+        )
         bus_interfaces = build_bus_interfaces(bus_interfaces_meta, memory_map_names)
 
         qualifiers = find_qualifiers(ports, metadata.get("clocks"), metadata.get("resets"))
@@ -177,6 +196,8 @@ class SVImporter(Importer):
             memory_maps,
             qualifiers,
             local_params,
+            extra_params,
+            address_spaces,
         )
         library.add(component, source_path, replace=True, target=True)
 

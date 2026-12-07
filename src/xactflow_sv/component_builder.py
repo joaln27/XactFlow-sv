@@ -154,9 +154,12 @@ def build_component(
     memory_maps: Optional[list[ipxact.MemoryMap]] = None,
     qualifiers: Optional[dict[str, ipxact.Qualifier]] = None,
     local_params: Optional[list[dict]] = None,
+    extra_params: Optional[list[dict]] = None,
+    address_spaces: Optional[list[ipxact.AddressSpace]] = None,
 ) -> ipxact.Component:
     """the localparams used by the expressions become resolve="immediate"
     parameters, not module parameters: a localparam cannot be overridden at instantiation.
+    `extra_params`, the metadata file's new parameters, are component parameters only.
     """
     instantiation_name = f"{module_name}_rtl"
 
@@ -183,7 +186,12 @@ def build_component(
         vlnv=ipxact.VLNV(vendor, library, module_name, version),
         bus_interfaces=list(bus_interfaces or []),
         memory_maps=list(memory_maps or []),
+        address_spaces=list(address_spaces or []),
         model=model,
         reset_types=_reset_types(memory_maps or []),
-        parameters=_build_parameters(params, "user") + _build_parameters(local_params or [], "immediate"),
+        parameters=(
+            _build_parameters(params, "user")
+            + _build_parameters(local_params or [], "immediate")
+            + _build_parameters(extra_params or [], "user")
+        ),
     )
